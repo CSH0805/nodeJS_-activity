@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>광장(The Plaza)</title>
+    <meta charset="utf-8" />
+    <style>
+        body {
+            font-family: "Pretendard", sans-serif;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f0f2f5;
+        }
+
+        #chat-box {
+            height: 400px;
+            overflow-y: scroll;
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+            margin-bottom: 10px;
+            /* 간격 조정 */
+        }
+
+        .msg {
+            margin-bottom: 10px;
+            padding: 8px 12px;
+            border-radius: 15px;
+            display: inline-block;
+            max-width: 70%;
+        }
+
+        .msg.me {
+            background: #007bff;
+            color: white;
+            float: right;
+            clear: both;
+        }
+
+        .msg.other {
+            background: #e4e6eb;
+            color: black;
+            float: left;
+            clear: both;
+        }
+
+        .msg-info {
+            font-size: 12px;
+            color: gray;
+            margin-bottom: 2px;
+            clear: both;
+        }
+
+        /* ✨ [추가] 입력 중 표시 스타일 */
+        #typing-indicator {
+            font-size: 13px;
+            color: #007bff;
+            font-weight: bold;
+            height: 20px;
+            /* 글자가 없어도 공간 차지 (덜컹거림 방지) */
+            margin-bottom: 10px;
+            padding-left: 10px;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        input {
+            flex: 1;
+            padding: 12px;
+            border: 1px solid #ddd;
+            border-radius: 20px;
+            outline: none;
+        }
+
+        button {
+            padding: 10px 20px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #0056b3;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>🏫 광장: 실시간 대화방</h2>
+
+    <div id="chat-box"></div>
+
+    <div id="typing-indicator"></div>
+
+    <div class="input-group">
+        <input type="text" id="msg" placeholder="메시지를 입력하세요..." onkeypress="if(event.keyCode==13) send()" />
+        <button onclick="send()">전송</button>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const searchParams = new URLSearchParams(window.location.search);
+        const myToken = searchParams.get("token");
+
+        if (!myToken) {
+            alert("로그인이 필요합니다! URL 뒤에 ?token=토큰값을 붙여주세요.");
+        }
+
+        const socket = io({
+            auth: { token: myToken },
+        });
+
+        socket.on("connect_error", (err) => {
+            alert("접속 실패: " + err.message);
+        });
+
+        const chatBox = document.getElementById("chat-box");
+        const typingDiv = document.getElementById("typing-indicator"); // ✨ 추가
+        const msgInput = document.getElementById("msg"); // ✨ 추가
+
+        let myNickname = null;
+        socket.on("my_nickname", (nickname) => {
+            myNickname = nickname;
+        });
+
+        // 1. 메시지 받기
+        socket.on("chat_msg", (data) => {
+            const me = data.nickname === myNickname;
+            appendMsg(data.nickname, data.msg, me);
+            // 누가 메시지를 보냈으니 입력 중 문구는 삭제
+            typingDiv.innerText = "";
+        });
+
+        // ✨ [추가] 누가 입력 중일 때
+        socket.on("typing", (nickname) => {
+            typingDiv.innerText = `${nickname}님이 입력 중... 💬`;
+        });
+
+        // ✨ [추가] 입력 멈췄을 때
+        socket.on("stop_typing", () => {
+            typingDiv.innerText = "";
+        });
+
+        // 2. 히스토리 로드
+        let historyLoaded = false;
+        socket.on("load_history", (history) => {
+            if (historyLoaded) return;
+            historyLoaded = true;
+            chatBox.innerHTML = "";
+            history.forEach((h) => {
+                const isMe = h.nickname === myNickname;
+                appendMsg(h.nickname, h.message, isMe);
+            });
+            chatBox.scrollTop = chatBox.scrollHeight;
+        });
+
+        // 3. 메시지 보내기
+        function send() {
+            const msg = msgInput.value;
+            if (!msg) return alert("메시지를 입력하세요");
+
+            socket.emit("chat_msg", msg);
+            msgInput.value = "";
+
+            // 전송했으니 '입력 멈춤' 이벤트 강제 발송
+            socket.emit("stop_typing");
+        }
+
+        // ✨ [추가] 내가 타자 칠 때 이벤트 발송
+        let typingTimeout;
+        msgInput.addEventListener("input", () => {
+            // 1. 서버에 "나 치고 있어" 알림
+            socket.emit("typing");
+
+            // 2. 기존 타이머 취소 (계속 치는 중이니까)
+            clearTimeout(typingTimeout);
+
+            // 3. 1초 동안 아무 입력 없으면 "멈췄어" 알림
+            typingTimeout = setTimeout(() => {
+                socket.emit("stop_typing");
+            }, 1000);
+        });
+
+        function appendMsg(name, msg, isMe) {
+            const div = document.createElement("div");
+            div.innerHTML = `
+                <div class="msg-info ${isMe ? "me" : "other"}" style="float:${isMe ? "right" : "left"
+                }">${name}</div>
+                <div class="msg ${isMe ? "me" : "other"}">${msg}</div>
+            `;
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+    </script>
+</body>
+
+</html>
